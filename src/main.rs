@@ -232,7 +232,7 @@ fn main() -> Result<()> {
                 top_p: options.top_p,
                 effort: options.effort,
             };
-            println!("Neutrino-2, powered by Neutrino, Fermion Research");
+            println!("{} Neutrino-2, powered by Neutrino, Fermion Research", server::timestamp());
             server::serve(&mut session, tokenizer, SocketAddr::new(host, port), defaults, api_key)
         }
         Command::Info => info(&model),

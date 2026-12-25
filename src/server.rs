@@ -5,7 +5,7 @@ use std::{
     net::SocketAddr,
     ops::ControlFlow,
     sync::{Arc, mpsc as std_mpsc},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result};
@@ -32,6 +32,8 @@ pub const MODEL_ID: &str = "neutrino-2";
 const MAX_BODY_BYTES: usize = 16 << 20;
 /// Requests that may wait for the model before new ones are refused.
 const QUEUE: usize = 32;
+/// Time between speed logs while an answer is generated.
+const LOG_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Defaults for request fields that are left out.
 #[derive(Debug, Clone)]
@@ -78,6 +80,11 @@ impl IntoResponse for ApiError {
     }
 }
 
+/// The local time with its UTC offset, which starts every log line of the server.
+pub fn timestamp() -> impl std::fmt::Display {
+    jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S %:z")
+}
+
 /// Serves until interrupted. Runs the model on the calling thread, because it borrows the
 /// weights; the network side runs on its own runtime.
 pub fn serve(
@@ -101,7 +108,7 @@ pub fn serve(
     let listener = runtime
         .block_on(TcpListener::bind(address))
         .with_context(|| format!("cannot listen on {address}"))?;
-    println!("Listening on http://{}/v1", listener.local_addr()?);
+    println!("{} Listening on http://{}/v1", timestamp(), listener.local_addr()?);
     let router = router(app);
     let server = runtime.spawn(async move {
         axum::serve(listener, router)
@@ -118,6 +125,32 @@ pub fn serve(
     runtime.block_on(server)?.context("server failed")
 }
 
+/// Measures decoding speed over successive intervals of one answer.
+#[derive(Default)]
+struct SpeedMeter {
+    /// Start of the current interval; unset until the first token, so prompt time is left out.
+    since: Option<Instant>,
+    tokens: usize,
+}
+
+impl SpeedMeter {
+    /// Records a token; returns the tokens per second whenever an interval is complete.
+    fn record(&mut self, now: Instant) -> Option<f64> {
+        let Some(since) = self.since else {
+            self.since = Some(now);
+            return None;
+        };
+        self.tokens += 1;
+        let elapsed = now - since;
+        if elapsed < LOG_INTERVAL {
+            return None;
+        }
+        let rate = self.tokens as f64 / elapsed.as_secs_f64();
+        *self = Self { since: Some(now), tokens: 0 };
+        Some(rate)
+    }
+}
+
 /// Runs one job; a failed send means the client is gone, which stops generation.
 fn run(session: &mut Session, tokenizer: &ChatTokenizer, job: Job) {
     if job.reply.is_closed() {
@@ -125,10 +158,14 @@ fn run(session: &mut Session, tokenizer: &ChatTokenizer, job: Job) {
     }
     let mut parser = OutputParser::new(tokenizer, &job.request.prompt, job.stops);
     let mut failure = None;
+    let mut meter = SpeedMeter::default();
     let send_all = |events: Vec<Event>| {
         events.into_iter().all(|event| job.reply.send(Reply::Event(event)).is_ok())
     };
     let result = session.generate(&job.request, |token, visible| {
+        if let Some(rate) = meter.record(Instant::now()) {
+            eprintln!("{} decode: {rate:.1} tok/s", timestamp());
+        }
         if !visible {
             return if job.reply.is_closed() {
                 ControlFlow::Break(())
@@ -510,6 +547,19 @@ mod tests {
         ] {
             assert!(check_messages(bad.as_array().unwrap()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn speed_is_reported_once_per_interval() {
+        let (mut meter, start) = (SpeedMeter::default(), Instant::now());
+        // Ten tokens per second, then twenty.
+        let slow = (0..=50).map(|i| i * 100);
+        let fast = (1..=100).map(|i| 5000 + i * 50);
+        let rates: Vec<f64> = slow
+            .chain(fast)
+            .filter_map(|ms| meter.record(start + Duration::from_millis(ms)))
+            .collect();
+        assert_eq!(rates, [10.0, 20.0]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "nt2"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
@@ -15,6 +15,7 @@ dispatch2 = "0.3.1"
 fastrand = "2.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 half = "2.7.1"
+jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 memmap2 = "0.9"
 minijinja = { version = "3.1.0", features = ["builtins", "json", "preserve_order", "serde"] }
 minijinja-contrib = { version = "3.1.0", features = ["pycompat"] }
