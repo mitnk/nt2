@@ -1,0 +1,11 @@
+nt2
+Copyright 2026 Hugo Wang
+
+Powered by Neutrino, Fermion Research.
+
+This program runs the Neutrino-2 weights by Fermion Research. The weights are not part of this
+repository. They are covered by the Fermion Community License 1.1, which comes with them.
+
+The model architecture follows the Inkling2Loop implementation in Hugging Face Transformers
+(Apache License 2.0). The weight file layout and the chat behavior follow the Neutrino runtime in
+the `fermion-research` package (Apache License 2.0).
